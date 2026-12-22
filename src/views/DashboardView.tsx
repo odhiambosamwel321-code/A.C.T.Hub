@@ -10,7 +10,7 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import { ArrowRight, Calendar, Edit3, ExternalLink, Pause, Play, Presentation, UsersRound, Vote } from 'lucide-react';
+import { ArrowRight, Calendar, Download, Edit3, ExternalLink, Pause, Play, Presentation, UsersRound, Vote } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { db, formatUserFacingError, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
@@ -27,6 +27,7 @@ import {
 import { computeAttendanceStanding, formatCountdown, formatEatDateTime, isSafeHttpUrl, safeHref, tsToMs } from '../lib/utils';
 import { Button, ErrorBanner, Field, Input, LoadingSkeleton, Modal, SectionHeader, SuccessBanner, Textarea } from '../components/Ui';
 import { BrandLogo, COHORT_GROUP_PHOTO_SRC } from '../components/BrandLogo';
+import { ExportReportModal } from '../components/ExportReportModal';
 
 const DEMO_BANNER = '/src/assets/images/demo_day_banner_1797890592389.jpg';
 
@@ -52,6 +53,7 @@ export function DashboardView({ onNavigate }: { onNavigate: (section: NavSection
   const [focusSummary, setFocusSummary] = useState('');
   const [focusUrl, setFocusUrl] = useState('');
   const [saving, setSaving] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -213,12 +215,18 @@ export function DashboardView({ onNavigate }: { onNavigate: (section: NavSection
         title={`Welcome back, ${(profile?.displayName || 'Builder').split(' ')[0]}`}
         description="Cohort 2 overview across pinned learning focus, active voting rounds, your team, and upcoming demo day."
         actions={
-          isAdmin ? (
-            <Button variant="secondary" size="sm" onClick={openFocusEditor}>
-              <Edit3 className="w-3.5 h-3.5" />
-              Edit focus
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={() => setExportOpen(true)}>
+              <Download className="w-3.5 h-3.5" />
+              Export report
             </Button>
-          ) : undefined
+            {isAdmin && (
+              <Button variant="secondary" size="sm" onClick={openFocusEditor}>
+                <Edit3 className="w-3.5 h-3.5" />
+                Edit focus
+              </Button>
+            )}
+          </div>
         }
       />
 
@@ -638,6 +646,12 @@ export function DashboardView({ onNavigate }: { onNavigate: (section: NavSection
           </div>
         </form>
       </Modal>
+
+      <ExportReportModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        defaultScope="combined"
+      />
     </div>
   );
 }

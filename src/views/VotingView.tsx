@@ -12,7 +12,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { Award, Check, Clock, ExternalLink, Plus, Vote } from 'lucide-react';
+import { Award, Check, Clock, Download, ExternalLink, Plus, Vote } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { db, formatUserFacingError, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
@@ -34,6 +34,8 @@ import {
   SuccessBanner,
   Textarea,
 } from '../components/Ui';
+import { ExportReportModal } from '../components/ExportReportModal';
+import type { VotingRoundReport } from '../lib/reportExport';
 
 export function VotingView() {
   const { firebaseUser, profile, isAdmin } = useAuth();
@@ -63,6 +65,7 @@ export function VotingView() {
   const [propTitle, setPropTitle] = useState('');
   const [propSummary, setPropSummary] = useState('');
   const [propRepo, setPropRepo] = useState('');
+  const [exportOpen, setExportOpen] = useState(false);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -213,6 +216,32 @@ export function VotingView() {
     [ballots],
   );
 
+  const preloadedRoundReport: VotingRoundReport | null = useMemo(() => {
+    if (!selectedRound) return null;
+    return {
+      id: selectedRound.id,
+      title: selectedRound.title,
+      description: selectedRound.description || '',
+      status: selectedRound.status,
+      maxVotesPerMember: selectedRound.maxVotesPerMember,
+      closesAtLabel: formatEatDateTime(selectedRound.closesAt),
+      totalVoters: ballots.length,
+      totalVotesCast,
+      winnerTitle: selectedRound.winnerTitle || '',
+      proposals: rankedProposals.map((p, idx) => ({
+        rank: idx + 1,
+        id: p.id,
+        title: p.title,
+        submittedByName: p.submittedByName,
+        votes: p.votes,
+        sharePct: totalVotesCast > 0 ? Math.round((p.votes / totalVotesCast) * 100) : 0,
+        isWinner: Boolean(selectedRound.winnerProposalId) && selectedRound.winnerProposalId === p.id,
+        repoUrl: p.repoUrl || '',
+        summary: p.summary || '',
+      })),
+    };
+  }, [selectedRound, ballots.length, totalVotesCast, rankedProposals]);
+
   const toggleVote = (proposalId: string) => {
     if (!selectedRound || !effectivelyOpen) return;
     setSelectedVotes((prev) => {
@@ -339,12 +368,20 @@ export function VotingView() {
         title="Voting Rounds"
         description="Submit project proposals, cast capped votes before the timer expires, and confirm ranked winners."
         actions={
-          isAdmin ? (
-            <Button onClick={() => setRoundModal(true)}>
-              <Plus className="w-4 h-4" />
-              New round
-            </Button>
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-2">
+            {rounds.length > 0 && (
+              <Button variant="secondary" onClick={() => setExportOpen(true)}>
+                <Download className="w-4 h-4" />
+                Export standings
+              </Button>
+            )}
+            {isAdmin && (
+              <Button onClick={() => setRoundModal(true)}>
+                <Plus className="w-4 h-4" />
+                New round
+              </Button>
+            )}
+          </div>
         }
       />
 
@@ -452,6 +489,10 @@ export function VotingView() {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <Button variant="ghost" size="sm" onClick={() => setExportOpen(true)}>
+                      <Download className="w-3.5 h-3.5" />
+                      Export
+                    </Button>
                     {effectivelyOpen && (
                       <Button variant="secondary" size="sm" onClick={() => setPropModal(true)}>
                         <Plus className="w-3.5 h-3.5" />
@@ -699,6 +740,14 @@ export function VotingView() {
           </div>
         </form>
       </Modal>
+
+      <ExportReportModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        defaultScope="voting_only"
+        focusRoundId={selectedRound?.id}
+        preloadedVotingRound={preloadedRoundReport}
+      />
     </div>
   );
 }

@@ -15,6 +15,7 @@ import {
   Ban,
   Check,
   Copy,
+  Download,
   Edit3,
   KeyRound,
   ShieldCheck,
@@ -49,6 +50,7 @@ import {
   SuccessBanner,
   Textarea,
 } from '../components/Ui';
+import { ExportReportModal } from '../components/ExportReportModal';
 
 type AdminTab = 'approvals' | 'invitations' | 'members';
 
@@ -78,6 +80,7 @@ export function AdminView() {
   const [eStatus, setEStatus] = useState<MemberStatus>('active');
   const [eSkills, setESkills] = useState('');
   const [eBio, setEBio] = useState('');
+  const [exportOpen, setExportOpen] = useState(false);
 
   const loadAll = async () => {
     if (!firebaseUser || !isAdmin) return;
@@ -338,6 +341,10 @@ export function AdminView() {
         description="Manage pending @gmail.com approvals, 7-day one-time invitations, roles, member profiles, and starter content."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={() => setExportOpen(true)}>
+              <Download className="w-3.5 h-3.5" />
+              Export report
+            </Button>
             <Button variant="secondary" size="sm" disabled={busy} onClick={() => void seedCohortStarterKit()}>
               <Sparkles className="w-3.5 h-3.5" />
               Seed starter kit
@@ -674,6 +681,12 @@ export function AdminView() {
           </div>
         </form>
       </Modal>
+
+      <ExportReportModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        defaultScope="combined"
+      />
     </div>
   );
 }
