@@ -1,0 +1,6 @@
+{
+  "name": "AngilsTech C.T.Hub",
+  "description": "Cohort collaboration hub for AngilsTech Cohort 2 (Africa/Nairobi) featuring voting rounds, teams and slide submissions, demo day slot booking with present mode, deployment guides, directory, EAT scheduler, policies, attendance standings, and admin console.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

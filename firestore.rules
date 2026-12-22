@@ -1,0 +1,837 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Hardened Primitives
+    // ---------------------------------------------------------
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+    function isGmail() {
+      return isVerified() && userEmailLower().matches('^[^@]+@gmail\\.com$');
+    }
+    function isBootstrappedAdmin() {
+      return isVerified() && userEmailLower() == 'onyangosamwel219@gmail.com';
+    }
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+    function isActiveMember() {
+      return isAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/directory/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/directory/$(request.auth.uid)).data.status == 'active'
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isOptionalId(id) {
+      return id is string && id.size() <= 128 && (id == '' || id.matches('^[a-zA-Z0-9_\\-]+$'));
+    }
+    function isSafeUrl(url) {
+      return url is string && url.size() <= 500 && (url == '' || url.matches('^https?://[^\\s]+$'));
+    }
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 128));
+    }
+
+    function isValidPendingInvite(token) {
+      let invPath = /databases/$(database)/documents/invitations/$(token);
+      return isValidId(token) &&
+        exists(invPath) &&
+        get(invPath).data.used == false &&
+        get(invPath).data.revoked == false &&
+        get(invPath).data.expiresAt > request.time &&
+        get(invPath).data.emailLower == userEmailLower();
+    }
+
+    function isAtomicallyRedeemingInvite(token) {
+      let invPath = /databases/$(database)/documents/invitations/$(token);
+      return isValidPendingInvite(token) &&
+        getAfter(invPath).data.used == true &&
+        getAfter(invPath).data.usedByUid == request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints (called on BOTH create and update)
+    // ---------------------------------------------------------
+    function isValidAdminMarker(d) {
+      return d.keys().hasAll(['uid', 'grantedByUid', 'createdAt']) &&
+        d.keys().hasOnly(['uid', 'grantedByUid', 'createdAt']) &&
+        isValidId(d.uid) &&
+        isValidId(d.grantedByUid) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidDirectory(d) {
+      return d.keys().hasAll(['uid', 'displayName', 'cohort', 'track', 'role', 'status', 'skills', 'bio', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'cohort', 'track', 'role', 'status', 'teamId', 'skills', 'bio', 'createdAt', 'updatedAt']) &&
+        isValidId(d.uid) &&
+        d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 120 &&
+        (!('photoUrl' in d) || isSafeUrl(d.photoUrl)) &&
+        d.cohort is string && d.cohort.size() <= 60 &&
+        d.track is string && d.track.size() <= 80 &&
+        d.role in ['member', 'lead', 'admin'] &&
+        d.status in ['pending', 'active', 'suspended'] &&
+        (!('teamId' in d) || isOptionalId(d.teamId)) &&
+        isBoundedStringList(d.skills, 10) &&
+        d.bio is string && d.bio.size() <= 400 &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(d) {
+      return d.keys().hasAll(['uid', 'email', 'joinedVia', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['uid', 'email', 'joinedVia', 'invitationToken', 'createdAt', 'updatedAt']) &&
+        isValidId(d.uid) &&
+        d.email is string && d.email.size() >= 5 && d.email.size() <= 254 &&
+        d.joinedVia in ['bootstrap_admin', 'invitation', 'self_gmail'] &&
+        (!('invitationToken' in d) || isOptionalId(d.invitationToken)) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidInvitation(d) {
+      return d.keys().hasAll(['token', 'emailLower', 'note', 'createdByUid', 'createdAt', 'expiresAt', 'used', 'revoked']) &&
+        d.keys().hasOnly(['token', 'emailLower', 'note', 'createdByUid', 'createdAt', 'expiresAt', 'used', 'usedByUid', 'usedAt', 'revoked']) &&
+        isValidId(d.token) && d.token.size() >= 16 &&
+        d.emailLower is string && d.emailLower.size() >= 5 && d.emailLower.size() <= 254 &&
+        d.note is string && d.note.size() <= 200 &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp &&
+        d.expiresAt is timestamp &&
+        d.used is bool &&
+        d.revoked is bool &&
+        (!('usedByUid' in d) || isOptionalId(d.usedByUid)) &&
+        (!('usedAt' in d) || d.usedAt is timestamp);
+    }
+
+    function isValidHubConfig(d) {
+      return d.keys().hasAll(['cohortName', 'timezone', 'focusWeek', 'focusTitle', 'focusSummary', 'focusUrl', 'seededStarter', 'updatedByUid', 'updatedAt']) &&
+        d.keys().hasOnly(['cohortName', 'timezone', 'focusWeek', 'focusTitle', 'focusSummary', 'focusUrl', 'seededStarter', 'updatedByUid', 'updatedAt']) &&
+        d.cohortName is string && d.cohortName.size() <= 100 &&
+        d.timezone is string && d.timezone.size() <= 60 &&
+        d.focusWeek is string && d.focusWeek.size() <= 60 &&
+        d.focusTitle is string && d.focusTitle.size() <= 160 &&
+        d.focusSummary is string && d.focusSummary.size() <= 1000 &&
+        isSafeUrl(d.focusUrl) &&
+        d.seededStarter is bool &&
+        isValidId(d.updatedByUid) &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidVotingRound(d) {
+      return d.keys().hasAll(['title', 'description', 'status', 'maxVotesPerMember', 'closesAt', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['title', 'description', 'status', 'maxVotesPerMember', 'closesAt', 'winnerProposalId', 'winnerTitle', 'confirmedByUid', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        d.title is string && d.title.size() >= 2 && d.title.size() <= 140 &&
+        d.description is string && d.description.size() <= 1000 &&
+        d.status in ['open', 'closed', 'confirmed'] &&
+        d.maxVotesPerMember is int && d.maxVotesPerMember >= 1 && d.maxVotesPerMember <= 5 &&
+        d.closesAt is timestamp &&
+        (!('winnerProposalId' in d) || isOptionalId(d.winnerProposalId)) &&
+        (!('winnerTitle' in d) || (d.winnerTitle is string && d.winnerTitle.size() <= 160)) &&
+        (!('confirmedByUid' in d) || isOptionalId(d.confirmedByUid)) &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidProposal(d) {
+      return d.keys().hasAll(['roundId', 'title', 'summary', 'repoUrl', 'submittedByUid', 'submittedByName', 'createdAt']) &&
+        d.keys().hasOnly(['roundId', 'title', 'summary', 'repoUrl', 'submittedByUid', 'submittedByName', 'createdAt']) &&
+        isValidId(d.roundId) &&
+        d.title is string && d.title.size() >= 2 && d.title.size() <= 140 &&
+        d.summary is string && d.summary.size() <= 1000 &&
+        isSafeUrl(d.repoUrl) &&
+        isValidId(d.submittedByUid) &&
+        d.submittedByName is string && d.submittedByName.size() <= 120 &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidBallot(d) {
+      return d.keys().hasAll(['roundId', 'voterUid', 'proposalIds', 'updatedAt']) &&
+        d.keys().hasOnly(['roundId', 'voterUid', 'proposalIds', 'updatedAt']) &&
+        isValidId(d.roundId) &&
+        isValidId(d.voterUid) &&
+        isBoundedStringList(d.proposalIds, 5) &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidTeam(d) {
+      return d.keys().hasAll(['name', 'projectTitle', 'description', 'repoUrl', 'demoUrl', 'leadUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['name', 'projectTitle', 'description', 'repoUrl', 'demoUrl', 'leadUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+        d.name is string && d.name.size() >= 2 && d.name.size() <= 100 &&
+        d.projectTitle is string && d.projectTitle.size() <= 160 &&
+        d.description is string && d.description.size() <= 1000 &&
+        isSafeUrl(d.repoUrl) &&
+        isSafeUrl(d.demoUrl) &&
+        isValidId(d.leadUid) &&
+        isBoundedStringList(d.memberUids, 10) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidSlideSubmission(d) {
+      return d.keys().hasAll(['teamId', 'teamName', 'eventId', 'title', 'slidesUrl', 'notes', 'status', 'reopenedReason', 'submittedByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['teamId', 'teamName', 'eventId', 'title', 'slidesUrl', 'notes', 'status', 'reopenedReason', 'submittedByUid', 'createdAt', 'updatedAt']) &&
+        isValidId(d.teamId) &&
+        d.teamName is string && d.teamName.size() <= 100 &&
+        isOptionalId(d.eventId) &&
+        d.title is string && d.title.size() >= 2 && d.title.size() <= 140 &&
+        isSafeUrl(d.slidesUrl) &&
+        d.notes is string && d.notes.size() <= 3000 &&
+        d.status in ['draft', 'submitted', 'reopened'] &&
+        d.reopenedReason is string && d.reopenedReason.size() <= 400 &&
+        isValidId(d.submittedByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidEvent(d) {
+      return d.keys().hasAll(['title', 'description', 'eventDate', 'locationOrLink', 'slotDurationMinutes', 'status', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['title', 'description', 'eventDate', 'locationOrLink', 'slotDurationMinutes', 'status', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        d.title is string && d.title.size() >= 2 && d.title.size() <= 140 &&
+        d.description is string && d.description.size() <= 1000 &&
+        d.eventDate is timestamp &&
+        d.locationOrLink is string && d.locationOrLink.size() <= 500 &&
+        d.slotDurationMinutes is int && d.slotDurationMinutes >= 3 && d.slotDurationMinutes <= 60 &&
+        d.status in ['upcoming', 'live', 'completed'] &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidSlot(d) {
+      return d.keys().hasAll(['eventId', 'slotOrder', 'label', 'startsAt', 'teamId', 'teamName', 'presentationTitle', 'slidesUrl', 'bookedByUid']) &&
+        d.keys().hasOnly(['eventId', 'slotOrder', 'label', 'startsAt', 'teamId', 'teamName', 'presentationTitle', 'slidesUrl', 'bookedByUid', 'bookedAt']) &&
+        isValidId(d.eventId) &&
+        d.slotOrder is int && d.slotOrder >= 1 && d.slotOrder <= 30 &&
+        d.label is string && d.label.size() <= 120 &&
+        d.startsAt is timestamp &&
+        isOptionalId(d.teamId) &&
+        d.teamName is string && d.teamName.size() <= 100 &&
+        d.presentationTitle is string && d.presentationTitle.size() <= 160 &&
+        isSafeUrl(d.slidesUrl) &&
+        isOptionalId(d.bookedByUid) &&
+        (!('bookedAt' in d) || d.bookedAt is timestamp);
+    }
+
+    function isValidTeamBookingLock(d) {
+      return d.keys().hasAll(['eventId', 'teamId', 'slotId', 'bookedByUid', 'bookedAt']) &&
+        d.keys().hasOnly(['eventId', 'teamId', 'slotId', 'bookedByUid', 'bookedAt']) &&
+        isValidId(d.eventId) &&
+        isValidId(d.teamId) &&
+        isValidId(d.slotId) &&
+        isValidId(d.bookedByUid) &&
+        d.bookedAt is timestamp;
+    }
+
+    function isValidGuide(d) {
+      return d.keys().hasAll(['title', 'category', 'summary', 'markdown', 'envVarNames', 'links', 'order', 'isStarter', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['title', 'category', 'summary', 'markdown', 'envVarNames', 'links', 'order', 'isStarter', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+        d.title is string && d.title.size() >= 2 && d.title.size() <= 140 &&
+        d.category in ['Firebase', 'Frontend', 'Backend', 'CI/CD', 'Security', 'Cohort'] &&
+        d.summary is string && d.summary.size() <= 400 &&
+        d.markdown is string && d.markdown.size() <= 12000 &&
+        isBoundedStringList(d.envVarNames, 20) &&
+        d.links is list && d.links.size() <= 8 && (d.links.size() == 0 || (d.links[0] is map && 'url' in d.links[0] && isSafeUrl(d.links[0].url))) &&
+        d.order is int && d.order >= 0 && d.order <= 1000 &&
+        d.isStarter is bool &&
+        isValidId(d.updatedByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidDeployment(d) {
+      return d.keys().hasAll(['title', 'teamName', 'platform', 'environment', 'liveUrl', 'repoUrl', 'envVarNames', 'notes', 'submittedByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['title', 'teamName', 'platform', 'environment', 'liveUrl', 'repoUrl', 'envVarNames', 'notes', 'submittedByUid', 'createdAt', 'updatedAt']) &&
+        d.title is string && d.title.size() >= 2 && d.title.size() <= 140 &&
+        d.teamName is string && d.teamName.size() <= 100 &&
+        d.platform is string && d.platform.size() <= 80 &&
+        d.environment in ['production', 'staging', 'preview'] &&
+        isSafeUrl(d.liveUrl) &&
+        isSafeUrl(d.repoUrl) &&
+        isBoundedStringList(d.envVarNames, 20) &&
+        d.notes is string && d.notes.size() <= 1000 &&
+        isValidId(d.submittedByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidAvailability(d) {
+      return d.keys().hasAll(['uid', 'displayName', 'track', 'slots', 'updatedAt']) &&
+        d.keys().hasOnly(['uid', 'displayName', 'track', 'slots', 'updatedAt']) &&
+        isValidId(d.uid) &&
+        d.displayName is string && d.displayName.size() <= 120 &&
+        d.track is string && d.track.size() <= 80 &&
+        isBoundedStringList(d.slots, 21) &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidPolicy(d) {
+      return d.keys().hasAll(['order', 'title', 'category', 'summary', 'standard', 'consequence', 'isStarter', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['order', 'title', 'category', 'summary', 'standard', 'consequence', 'isStarter', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+        d.order is int && d.order >= 0 && d.order <= 500 &&
+        d.title is string && d.title.size() >= 2 && d.title.size() <= 140 &&
+        d.category is string && d.category.size() <= 80 &&
+        d.summary is string && d.summary.size() <= 400 &&
+        d.standard is string && d.standard.size() <= 2000 &&
+        d.consequence is string && d.consequence.size() <= 1000 &&
+        d.isStarter is bool &&
+        isValidId(d.updatedByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceSession(d) {
+      return d.keys().hasAll(['title', 'sessionDate', 'sessionType', 'notes', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['title', 'sessionDate', 'sessionType', 'notes', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        d.title is string && d.title.size() >= 2 && d.title.size() <= 140 &&
+        d.sessionDate is timestamp &&
+        d.sessionType in ['standup', 'workshop', 'demo_day', 'review'] &&
+        d.notes is string && d.notes.size() <= 600 &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceRecord(d) {
+      return d.keys().hasAll(['sessionId', 'memberUid', 'memberName', 'status', 'note', 'recordedByUid', 'updatedAt']) &&
+        d.keys().hasOnly(['sessionId', 'memberUid', 'memberName', 'status', 'note', 'recordedByUid', 'updatedAt']) &&
+        isValidId(d.sessionId) &&
+        isValidId(d.memberUid) &&
+        d.memberName is string && d.memberName.size() <= 120 &&
+        d.status in ['present', 'late', 'excused', 'absent'] &&
+        d.note is string && d.note.size() <= 300 &&
+        isValidId(d.recordedByUid) &&
+        d.updatedAt is timestamp;
+    }
+
+    function isTeamMemberOrLead(teamId) {
+      let teamPath = /databases/$(database)/documents/teams/$(teamId);
+      return exists(teamPath) && (
+        get(teamPath).data.leadUid == request.auth.uid ||
+        request.auth.uid in get(teamPath).data.memberUids
+      );
+    }
+
+    // ---------------------------------------------------------
+    // Admins Collection
+    // ---------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isValidAdminMarker(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        (isAdmin() || (isBootstrappedAdmin() && uid == request.auth.uid && incoming().grantedByUid == request.auth.uid));
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // PII-Free Member Directory
+    // ---------------------------------------------------------
+    match /directory/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (
+        request.auth.uid == uid ||
+        isAdmin() ||
+        (isActiveMember() && existing().status == 'active')
+      );
+      allow list: if isAdmin() || (isActiveMember() && resource.data.status == 'active');
+
+      allow create: if isVerified() && isValidId(uid) &&
+        isValidDirectory(incoming()) &&
+        incoming().uid == uid &&
+        uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          // Bootstrapped admin self-onboarding
+          (isBootstrappedAdmin() && incoming().role == 'admin' && incoming().status == 'active') ||
+          // Redeeming a valid 7-day one-time invitation atomically
+          (incoming().role == 'member' && incoming().status == 'active' &&
+            existsAfter(/databases/$(database)/documents/users_private/$(uid)) &&
+            getAfter(/databases/$(database)/documents/users_private/$(uid)).data.joinedVia == 'invitation' &&
+            'invitationToken' in getAfter(/databases/$(database)/documents/users_private/$(uid)).data &&
+            isAtomicallyRedeemingInvite(getAfter(/databases/$(database)/documents/users_private/$(uid)).data.invitationToken)) ||
+          // Self-registration with verified @gmail.com starts as pending
+          (isGmail() && incoming().role == 'member' && incoming().status == 'pending')
+        );
+
+      allow update: if isVerified() && isValidId(uid) &&
+        isValidDirectory(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Admin can edit profile, approve, suspend, assign team/role
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'cohort', 'track', 'role', 'status', 'teamId', 'skills', 'bio', 'updatedAt'])) ||
+          // Tier 2: Member can edit own non-RBAC profile fields only
+          (request.auth.uid == uid && existing().status == 'active' &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'track', 'skills', 'bio', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // Owner & Admin Only Private PII Records
+    // ---------------------------------------------------------
+    match /users_private/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified() && isValidId(uid) &&
+        isValidUserPrivate(incoming()) &&
+        incoming().uid == uid &&
+        uid == request.auth.uid &&
+        incoming().email.lower() == userEmailLower() &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (isBootstrappedAdmin() && incoming().joinedVia == 'bootstrap_admin') ||
+          (incoming().joinedVia == 'invitation' &&
+            'invitationToken' in incoming() &&
+            isAtomicallyRedeemingInvite(incoming().invitationToken)) ||
+          (isGmail() && incoming().joinedVia == 'self_gmail')
+        );
+
+      allow update: if isVerified() && isValidId(uid) &&
+        isValidUserPrivate(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // ---------------------------------------------------------
+    // 7-Day One-Time Invitations
+    // ---------------------------------------------------------
+    match /invitations/{token} {
+      allow get: if isVerified() && isValidId(token) && (
+        isAdmin() || existing().emailLower == userEmailLower()
+      );
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() && isValidId(token) &&
+        isValidInvitation(incoming()) &&
+        incoming().token == token &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().expiresAt > request.time &&
+        incoming().used == false &&
+        incoming().revoked == false;
+
+      allow update: if isVerified() && isValidId(token) &&
+        isValidInvitation(incoming()) &&
+        incoming().token == existing().token &&
+        incoming().emailLower == existing().emailLower &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().expiresAt == existing().expiresAt && (
+          // Admin can revoke unused invitation
+          (isAdmin() && existing().used == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'note'])) ||
+          // Matching verified invitee redeems unused, unrevoked, unexpired token once
+          (existing().used == false &&
+            existing().revoked == false &&
+            existing().expiresAt > request.time &&
+            existing().emailLower == userEmailLower() &&
+            incoming().used == true &&
+            incoming().usedByUid == request.auth.uid &&
+            incoming().usedAt == request.time &&
+            incoming().revoked == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['used', 'usedByUid', 'usedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(token);
+    }
+
+    // ---------------------------------------------------------
+    // Hub Pinned Focus Config
+    // ---------------------------------------------------------
+    match /hub_config/{configId} {
+      allow get: if isActiveMember() && isValidId(configId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(configId) &&
+        isValidHubConfig(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    // ---------------------------------------------------------
+    // Voting Rounds, Proposals & Ballots
+    // ---------------------------------------------------------
+    match /voting_rounds/{roundId} {
+      allow get: if isActiveMember() && isValidId(roundId);
+      allow list: if isActiveMember() && resource.data.status in ['open', 'closed', 'confirmed'];
+
+      allow create: if isAdmin() && isValidId(roundId) &&
+        isValidVotingRound(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().status == 'open' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isActiveMember() && isValidId(roundId) &&
+        isValidVotingRound(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Admin full lifecycle management & winner confirmation
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'status', 'maxVotesPerMember', 'closesAt', 'winnerProposalId', 'winnerTitle', 'confirmedByUid', 'updatedAt'])) ||
+          // Lazy auto-close by any active member strictly once closesAt has passed
+          (existing().status == 'open' &&
+            request.time >= existing().closesAt &&
+            incoming().status == 'closed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(roundId);
+
+      match /proposals/{proposalId} {
+        allow get: if isActiveMember() && isValidId(roundId) && isValidId(proposalId);
+        allow list: if isActiveMember() && resource.data.roundId == roundId;
+
+        allow create: if isActiveMember() && isValidId(roundId) && isValidId(proposalId) &&
+          isValidProposal(incoming()) &&
+          incoming().roundId == roundId &&
+          incoming().submittedByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/voting_rounds/$(roundId)) &&
+          get(/databases/$(database)/documents/voting_rounds/$(roundId)).data.status == 'open' &&
+          request.time < get(/databases/$(database)/documents/voting_rounds/$(roundId)).data.closesAt;
+
+        allow update: if isActiveMember() && isValidId(roundId) && isValidId(proposalId) &&
+          isValidProposal(incoming()) &&
+          incoming().roundId == existing().roundId &&
+          incoming().submittedByUid == existing().submittedByUid &&
+          incoming().createdAt == existing().createdAt &&
+          (isAdmin() || (
+            existing().submittedByUid == request.auth.uid &&
+            get(/databases/$(database)/documents/voting_rounds/$(roundId)).data.status == 'open' &&
+            request.time < get(/databases/$(database)/documents/voting_rounds/$(roundId)).data.closesAt
+          )) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'repoUrl']);
+
+        allow delete: if isActiveMember() && isValidId(roundId) && isValidId(proposalId) &&
+          (isAdmin() || (
+            existing().submittedByUid == request.auth.uid &&
+            get(/databases/$(database)/documents/voting_rounds/$(roundId)).data.status == 'open'
+          ));
+      }
+
+      match /votes/{uid} {
+        allow get: if isActiveMember() && isValidId(roundId) && isValidId(uid);
+        allow list: if isActiveMember() && resource.data.roundId == roundId;
+
+        allow create, update: if isActiveMember() && isValidId(roundId) && isValidId(uid) &&
+          uid == request.auth.uid &&
+          isValidBallot(incoming()) &&
+          incoming().roundId == roundId &&
+          incoming().voterUid == uid &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/voting_rounds/$(roundId)) &&
+          get(/databases/$(database)/documents/voting_rounds/$(roundId)).data.status == 'open' &&
+          request.time < get(/databases/$(database)/documents/voting_rounds/$(roundId)).data.closesAt &&
+          incoming().proposalIds.size() <= get(/databases/$(database)/documents/voting_rounds/$(roundId)).data.maxVotesPerMember;
+
+        allow delete: if isActiveMember() && isValidId(roundId) && isValidId(uid) &&
+          (isAdmin() || (
+            uid == request.auth.uid &&
+            get(/databases/$(database)/documents/voting_rounds/$(roundId)).data.status == 'open' &&
+            request.time < get(/databases/$(database)/documents/voting_rounds/$(roundId)).data.closesAt
+          ));
+      }
+    }
+
+    // ---------------------------------------------------------
+    // Teams & Slide Submissions
+    // ---------------------------------------------------------
+    match /teams/{teamId} {
+      allow get: if isActiveMember() && isValidId(teamId);
+      allow list: if isActiveMember() && (resource.data.leadUid != '' || request.auth.uid in resource.data.memberUids);
+
+      allow create: if isActiveMember() && isValidId(teamId) &&
+        isValidTeam(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (incoming().leadUid == request.auth.uid && request.auth.uid in incoming().memberUids));
+
+      allow update: if isActiveMember() && isValidId(teamId) &&
+        isValidTeam(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'projectTitle', 'description', 'repoUrl', 'demoUrl', 'leadUid', 'memberUids', 'updatedAt'])) ||
+          (existing().leadUid == request.auth.uid &&
+            incoming().leadUid == existing().leadUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'projectTitle', 'description', 'repoUrl', 'demoUrl', 'memberUids', 'updatedAt'])) ||
+          (request.auth.uid in existing().memberUids &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['projectTitle', 'description', 'repoUrl', 'demoUrl', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(teamId);
+    }
+
+    match /slide_submissions/{submissionId} {
+      allow get: if isActiveMember() && isValidId(submissionId);
+      allow list: if isActiveMember() && resource.data.status in ['draft', 'submitted', 'reopened'];
+
+      allow create: if isActiveMember() && isValidId(submissionId) &&
+        isValidSlideSubmission(incoming()) &&
+        incoming().submittedByUid == request.auth.uid &&
+        incoming().status in ['draft', 'submitted'] &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || isTeamMemberOrLead(incoming().teamId));
+
+      allow update: if isActiveMember() && isValidId(submissionId) &&
+        isValidSlideSubmission(incoming()) &&
+        incoming().teamId == existing().teamId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Admin can reopen, edit, or change status
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['teamName', 'eventId', 'title', 'slidesUrl', 'notes', 'status', 'reopenedReason', 'updatedAt'])) ||
+          // Tier 2: Team member can edit/submit ONLY while draft or reopened
+          (isTeamMemberOrLead(existing().teamId) &&
+            existing().status in ['draft', 'reopened'] &&
+            incoming().status in ['draft', 'submitted'] &&
+            incoming().reopenedReason == existing().reopenedReason &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['eventId', 'title', 'slidesUrl', 'notes', 'status', 'updatedAt']))
+        );
+
+      allow delete: if isActiveMember() && isValidId(submissionId) &&
+        (isAdmin() || (isTeamMemberOrLead(existing().teamId) && existing().status == 'draft'));
+    }
+
+    // ---------------------------------------------------------
+    // Presentation Events, Slots & Atomic Team Booking Locks
+    // ---------------------------------------------------------
+    match /events/{eventId} {
+      allow get: if isActiveMember() && isValidId(eventId);
+      allow list: if isActiveMember() && resource.data.status in ['upcoming', 'live', 'completed'];
+
+      allow create: if isAdmin() && isValidId(eventId) &&
+        isValidEvent(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() && isValidId(eventId) &&
+        isValidEvent(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'eventDate', 'locationOrLink', 'slotDurationMinutes', 'status', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(eventId);
+
+      match /slots/{slotId} {
+        allow get: if isActiveMember() && isValidId(eventId) && isValidId(slotId);
+        allow list: if isActiveMember() && resource.data.eventId == eventId;
+
+        allow create: if isAdmin() && isValidId(eventId) && isValidId(slotId) &&
+          isValidSlot(incoming()) &&
+          incoming().eventId == eventId &&
+          exists(/databases/$(database)/documents/events/$(eventId));
+
+        allow update: if isActiveMember() && isValidId(eventId) && isValidId(slotId) &&
+          isValidSlot(incoming()) &&
+          incoming().eventId == existing().eventId &&
+          incoming().slotOrder == existing().slotOrder && (
+            // Admin full slot editing
+            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'startsAt', 'teamId', 'teamName', 'presentationTitle', 'slidesUrl', 'bookedByUid', 'bookedAt'])) ||
+            // Atomic BOOK: slot must be empty AND team_bookings lock must be created atomically for this slot
+            (existing().teamId == '' &&
+              incoming().teamId != '' &&
+              incoming().bookedByUid == request.auth.uid &&
+              incoming().bookedAt == request.time &&
+              isTeamMemberOrLead(incoming().teamId) &&
+              existsAfter(/databases/$(database)/documents/events/$(eventId)/team_bookings/$(incoming().teamId)) &&
+              getAfter(/databases/$(database)/documents/events/$(eventId)/team_bookings/$(incoming().teamId)).data.slotId == slotId &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['teamId', 'teamName', 'presentationTitle', 'slidesUrl', 'bookedByUid', 'bookedAt'])) ||
+            // Atomic RELEASE: team member/lead clears slot AND removes lock doc atomically
+            (existing().teamId != '' &&
+              incoming().teamId == '' &&
+              incoming().teamName == '' &&
+              incoming().presentationTitle == '' &&
+              incoming().slidesUrl == '' &&
+              incoming().bookedByUid == '' &&
+              isTeamMemberOrLead(existing().teamId) &&
+              !existsAfter(/databases/$(database)/documents/events/$(eventId)/team_bookings/$(existing().teamId)) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['teamId', 'teamName', 'presentationTitle', 'slidesUrl', 'bookedByUid', 'bookedAt'])) ||
+            // Update own booked slot title/slides
+            (existing().teamId != '' &&
+              incoming().teamId == existing().teamId &&
+              isTeamMemberOrLead(existing().teamId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['presentationTitle', 'slidesUrl']))
+          );
+
+        allow delete: if isAdmin() && isValidId(eventId) && isValidId(slotId);
+      }
+
+      match /team_bookings/{teamId} {
+        allow get: if isActiveMember() && isValidId(eventId) && isValidId(teamId);
+        allow list: if isActiveMember() && resource.data.eventId == eventId;
+
+        allow create: if isActiveMember() && isValidId(eventId) && isValidId(teamId) &&
+          isValidTeamBookingLock(incoming()) &&
+          incoming().eventId == eventId &&
+          incoming().teamId == teamId &&
+          incoming().bookedByUid == request.auth.uid &&
+          incoming().bookedAt == request.time &&
+          (isAdmin() || isTeamMemberOrLead(teamId)) &&
+          getAfter(/databases/$(database)/documents/events/$(eventId)/slots/$(incoming().slotId)).data.teamId == teamId;
+
+        allow update: if false;
+
+        allow delete: if isActiveMember() && isValidId(eventId) && isValidId(teamId) &&
+          (isAdmin() || isTeamMemberOrLead(teamId)) &&
+          getAfter(/databases/$(database)/documents/events/$(eventId)/slots/$(existing().slotId)).data.teamId == '';
+      }
+    }
+
+    // ---------------------------------------------------------
+    // Deployment Guides & Library Entries
+    // ---------------------------------------------------------
+    match /guides/{guideId} {
+      allow get: if isActiveMember() && isValidId(guideId);
+      allow list: if isActiveMember() && resource.data.category in ['Firebase', 'Frontend', 'Backend', 'CI/CD', 'Security', 'Cohort'];
+
+      allow create: if isAdmin() && isValidId(guideId) &&
+        isValidGuide(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() && isValidId(guideId) &&
+        isValidGuide(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'summary', 'markdown', 'envVarNames', 'links', 'order', 'updatedByUid', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(guideId);
+    }
+
+    match /deployments/{depId} {
+      allow get: if isActiveMember() && isValidId(depId);
+      allow list: if isActiveMember() && resource.data.environment in ['production', 'staging', 'preview'];
+
+      allow create: if isActiveMember() && isValidId(depId) &&
+        isValidDeployment(incoming()) &&
+        incoming().submittedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isActiveMember() && isValidId(depId) &&
+        isValidDeployment(incoming()) &&
+        incoming().submittedByUid == existing().submittedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || existing().submittedByUid == request.auth.uid) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'teamName', 'platform', 'environment', 'liveUrl', 'repoUrl', 'envVarNames', 'notes', 'updatedAt']);
+
+      allow delete: if isActiveMember() && isValidId(depId) &&
+        (isAdmin() || existing().submittedByUid == request.auth.uid);
+    }
+
+    // ---------------------------------------------------------
+    // Weekly EAT Availability Scheduler
+    // ---------------------------------------------------------
+    match /availability/{uid} {
+      allow get: if isActiveMember() && isValidId(uid);
+      allow list: if isActiveMember() && resource.data.uid != '';
+
+      allow create, update: if isActiveMember() && isValidId(uid) &&
+        (uid == request.auth.uid || isAdmin()) &&
+        isValidAvailability(incoming()) &&
+        incoming().uid == uid &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // ---------------------------------------------------------
+    // Team Policies
+    // ---------------------------------------------------------
+    match /policies/{policyId} {
+      allow get: if isActiveMember() && isValidId(policyId);
+      allow list: if isActiveMember() && resource.data.order >= 0;
+
+      allow create: if isAdmin() && isValidId(policyId) &&
+        isValidPolicy(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() && isValidId(policyId) &&
+        isValidPolicy(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['order', 'title', 'category', 'summary', 'standard', 'consequence', 'updatedByUid', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(policyId);
+    }
+
+    // ---------------------------------------------------------
+    // Attendance Sessions & Roll-Call Records
+    // ---------------------------------------------------------
+    match /attendance_sessions/{sessionId} {
+      allow get: if isActiveMember() && isValidId(sessionId);
+      allow list: if isActiveMember() && resource.data.sessionType in ['standup', 'workshop', 'demo_day', 'review'];
+
+      allow create: if isAdmin() && isValidId(sessionId) &&
+        isValidAttendanceSession(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() && isValidId(sessionId) &&
+        isValidAttendanceSession(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'sessionDate', 'sessionType', 'notes', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(sessionId);
+    }
+
+    match /attendance_records/{recordId} {
+      allow get: if isActiveMember() && isValidId(recordId) &&
+        (isAdmin() || existing().memberUid == request.auth.uid);
+      allow list: if isAdmin() || (isActiveMember() && resource.data.memberUid == request.auth.uid);
+
+      allow create, update: if isAdmin() && isValidId(recordId) &&
+        isValidAttendanceRecord(incoming()) &&
+        incoming().recordedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+  }
+}

@@ -1,0 +1,334 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Authoritative marker document granting admin privileges to a user UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedByUid", "createdAt"]
+    },
+    "DirectoryProfile": {
+      "title": "DirectoryProfile",
+      "description": "PII-free member directory record visible to active cohort members. Contains no email or phone.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "cohort": { "type": "string", "maxLength": 60 },
+        "track": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["member", "lead", "admin"] },
+        "status": { "type": "string", "enum": ["pending", "active", "suspended"] },
+        "teamId": { "type": "string", "maxLength": 128 },
+        "skills": { "type": "array", "description": "Up to 10 short skill labels" },
+        "bio": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "cohort", "track", "role", "status", "skills", "bio", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Owner-and-admin-only PII record containing verified email and onboarding provenance.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 5, "maxLength": 254 },
+        "joinedVia": { "type": "string", "enum": ["bootstrap_admin", "invitation", "self_gmail"] },
+        "invitationToken": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "joinedVia", "createdAt", "updatedAt"]
+    },
+    "Invitation": {
+      "title": "Invitation",
+      "description": "One-time 7-day invitation token scoped to a single email address.",
+      "type": "object",
+      "properties": {
+        "token": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "emailLower": { "type": "string", "minLength": 5, "maxLength": 254 },
+        "note": { "type": "string", "maxLength": 200 },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "used": { "type": "boolean" },
+        "usedByUid": { "type": "string", "maxLength": 128 },
+        "usedAt": { "type": "string", "format": "date-time" },
+        "revoked": { "type": "boolean" }
+      },
+      "required": ["token", "emailLower", "note", "createdByUid", "createdAt", "expiresAt", "used", "revoked"]
+    },
+    "HubConfig": {
+      "title": "HubConfig",
+      "description": "Pinned project and learning focus displayed on the Dashboard.",
+      "type": "object",
+      "properties": {
+        "cohortName": { "type": "string", "maxLength": 100 },
+        "timezone": { "type": "string", "maxLength": 60 },
+        "focusWeek": { "type": "string", "maxLength": 60 },
+        "focusTitle": { "type": "string", "maxLength": 160 },
+        "focusSummary": { "type": "string", "maxLength": 1000 },
+        "focusUrl": { "type": "string", "maxLength": 500 },
+        "seededStarter": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cohortName", "timezone", "focusWeek", "focusTitle", "focusSummary", "focusUrl", "seededStarter", "updatedByUid", "updatedAt"]
+    },
+    "VotingRound": {
+      "title": "VotingRound",
+      "description": "Time-boxed voting round with capped votes per member and admin winner confirmation.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "closed", "confirmed"] },
+        "maxVotesPerMember": { "type": "integer" },
+        "closesAt": { "type": "string", "format": "date-time" },
+        "winnerProposalId": { "type": "string", "maxLength": 128 },
+        "winnerTitle": { "type": "string", "maxLength": 160 },
+        "confirmedByUid": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "status", "maxVotesPerMember", "closesAt", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Proposal": {
+      "title": "Proposal",
+      "description": "Project proposal inside a voting round.",
+      "type": "object",
+      "properties": {
+        "roundId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "summary": { "type": "string", "maxLength": 1000 },
+        "repoUrl": { "type": "string", "maxLength": 500 },
+        "submittedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "submittedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roundId", "title", "summary", "repoUrl", "submittedByUid", "submittedByName", "createdAt"]
+    },
+    "Ballot": {
+      "title": "Ballot",
+      "description": "Single member ballot per voting round.",
+      "type": "object",
+      "properties": {
+        "roundId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "voterUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "proposalIds": { "type": "array", "description": "Bounded list of selected proposal IDs" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roundId", "voterUid", "proposalIds", "updatedAt"]
+    },
+    "Team": {
+      "title": "Team",
+      "description": "Cohort project team with bounded member roster.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "projectTitle": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "repoUrl": { "type": "string", "maxLength": 500 },
+        "demoUrl": { "type": "string", "maxLength": 500 },
+        "leadUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array", "description": "Bounded list of up to 10 member UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "projectTitle", "description", "repoUrl", "demoUrl", "leadUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "SlideSubmission": {
+      "title": "SlideSubmission",
+      "description": "Team slide deck submission supporting draft, submit, and admin reopen.",
+      "type": "object",
+      "properties": {
+        "teamId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teamName": { "type": "string", "maxLength": 100 },
+        "eventId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "slidesUrl": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["draft", "submitted", "reopened"] },
+        "reopenedReason": { "type": "string", "maxLength": 400 },
+        "submittedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["teamId", "teamName", "eventId", "title", "slidesUrl", "notes", "status", "reopenedReason", "submittedByUid", "createdAt", "updatedAt"]
+    },
+    "PresentationEvent": {
+      "title": "PresentationEvent",
+      "description": "Demo Day or presentation event with bookable slots.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "eventDate": { "type": "string", "format": "date-time" },
+        "locationOrLink": { "type": "string", "maxLength": 500 },
+        "slotDurationMinutes": { "type": "integer" },
+        "status": { "type": "string", "enum": ["upcoming", "live", "completed"] },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "eventDate", "locationOrLink", "slotDurationMinutes", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "PresentationSlot": {
+      "title": "PresentationSlot",
+      "description": "Individual bookable time slot inside a presentation event.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slotOrder": { "type": "integer" },
+        "label": { "type": "string", "maxLength": 120 },
+        "startsAt": { "type": "string", "format": "date-time" },
+        "teamId": { "type": "string", "maxLength": 128 },
+        "teamName": { "type": "string", "maxLength": 100 },
+        "presentationTitle": { "type": "string", "maxLength": 160 },
+        "slidesUrl": { "type": "string", "maxLength": 500 },
+        "bookedByUid": { "type": "string", "maxLength": 128 },
+        "bookedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "slotOrder", "label", "startsAt", "teamId", "teamName", "presentationTitle", "slidesUrl", "bookedByUid"]
+    },
+    "TeamBookingLock": {
+      "title": "TeamBookingLock",
+      "description": "Atomic lock document guaranteeing at most 1 slot per team per event.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teamId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slotId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "teamId", "slotId", "bookedByUid", "bookedAt"]
+    },
+    "Guide": {
+      "title": "Guide",
+      "description": "Sanitized markdown deployment guide listing env-var NAMES only.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["Firebase", "Frontend", "Backend", "CI/CD", "Security", "Cohort"] },
+        "summary": { "type": "string", "maxLength": 400 },
+        "markdown": { "type": "string", "maxLength": 12000 },
+        "envVarNames": { "type": "array", "description": "Up to 20 env-var names only, never values" },
+        "links": { "type": "array", "description": "Up to 8 safe http(s) links" },
+        "order": { "type": "integer" },
+        "isStarter": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "summary", "markdown", "envVarNames", "links", "order", "isStarter", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "DeploymentEntry": {
+      "title": "DeploymentEntry",
+      "description": "Team deployment reference entry in the library.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "teamName": { "type": "string", "maxLength": 100 },
+        "platform": { "type": "string", "maxLength": 80 },
+        "environment": { "type": "string", "enum": ["production", "staging", "preview"] },
+        "liveUrl": { "type": "string", "maxLength": 500 },
+        "repoUrl": { "type": "string", "maxLength": 500 },
+        "envVarNames": { "type": "array", "description": "Up to 20 env-var names only" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "submittedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "teamName", "platform", "environment", "liveUrl", "repoUrl", "envVarNames", "notes", "submittedByUid", "createdAt", "updatedAt"]
+    },
+    "AvailabilityEntry": {
+      "title": "AvailabilityEntry",
+      "description": "Member weekly EAT meeting availability across 7 days x 3 time blocks.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "track": { "type": "string", "maxLength": 80 },
+        "slots": { "type": "array", "description": "Up to 21 day_period keys" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "track", "slots", "updatedAt"]
+    },
+    "Policy": {
+      "title": "Policy",
+      "description": "Cohort team policy with standard and consequence.",
+      "type": "object",
+      "properties": {
+        "order": { "type": "integer" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "category": { "type": "string", "maxLength": 80 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "standard": { "type": "string", "maxLength": 2000 },
+        "consequence": { "type": "string", "maxLength": 1000 },
+        "isStarter": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["order", "title", "category", "summary", "standard", "consequence", "isStarter", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "AttendanceSession": {
+      "title": "AttendanceSession",
+      "description": "Cohort session for attendance roll call.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "sessionDate": { "type": "string", "format": "date-time" },
+        "sessionType": { "type": "string", "enum": ["standup", "workshop", "demo_day", "review"] },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "sessionDate", "sessionType", "notes", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Individual roll-call entry for a member in a session.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["present", "late", "excused", "absent"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "recordedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "memberUid", "memberName", "status", "note", "recordedByUid", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": { "schema": { "$ref": "AdminMarker" }, "description": "Admin role marker documents" },
+    "/directory/{uid}": { "schema": { "$ref": "DirectoryProfile" }, "description": "PII-free member directory" },
+    "/users_private/{uid}": { "schema": { "$ref": "UserPrivate" }, "description": "Owner/admin-only PII records" },
+    "/invitations/{token}": { "schema": { "$ref": "Invitation" }, "description": "7-day one-time invitation tokens" },
+    "/hub_config/{configId}": { "schema": { "$ref": "HubConfig" }, "description": "Dashboard pinned focus config" },
+    "/voting_rounds/{roundId}": { "schema": { "$ref": "VotingRound" }, "description": "Time-boxed voting rounds" },
+    "/voting_rounds/{roundId}/proposals/{proposalId}": { "schema": { "$ref": "Proposal" }, "description": "Proposals within a voting round" },
+    "/voting_rounds/{roundId}/votes/{uid}": { "schema": { "$ref": "Ballot" }, "description": "One ballot per member per round" },
+    "/teams/{teamId}": { "schema": { "$ref": "Team" }, "description": "Cohort teams" },
+    "/slide_submissions/{submissionId}": { "schema": { "$ref": "SlideSubmission" }, "description": "Team slide deck submissions" },
+    "/events/{eventId}": { "schema": { "$ref": "PresentationEvent" }, "description": "Presentation events and demo days" },
+    "/events/{eventId}/slots/{slotId}": { "schema": { "$ref": "PresentationSlot" }, "description": "Bookable time slots" },
+    "/events/{eventId}/team_bookings/{teamId}": { "schema": { "$ref": "TeamBookingLock" }, "description": "Atomic 1-slot-per-team lock" },
+    "/guides/{guideId}": { "schema": { "$ref": "Guide" }, "description": "Starter and cohort deployment guides" },
+    "/deployments/{depId}": { "schema": { "$ref": "DeploymentEntry" }, "description": "Deployment library links" },
+    "/availability/{uid}": { "schema": { "$ref": "AvailabilityEntry" }, "description": "Weekly EAT availability entries" },
+    "/policies/{policyId}": { "schema": { "$ref": "Policy" }, "description": "Team policies and consequences" },
+    "/attendance_sessions/{sessionId}": { "schema": { "$ref": "AttendanceSession" }, "description": "Attendance roll-call sessions" },
+    "/attendance_records/{recordId}": { "schema": { "$ref": "AttendanceRecord" }, "description": "Attendance records per session and member" }
+  }
+}
